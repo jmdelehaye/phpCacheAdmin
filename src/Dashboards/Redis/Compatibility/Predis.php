@@ -143,26 +143,43 @@ class Predis extends Client implements RedisCompatibilityInterface {
             return [];
         }
 
-        $results = $this->pipeline(function ($pipe) use ($keys, $script_sha): void {
+        // First pipeline: run Lua script to get ttl, type, and count
+        $eval_results = $this->pipeline(function ($pipe) use ($keys, $script_sha): void {
             foreach ($keys as $key) {
                 $pipe->evalsha($script_sha, 1, $key);
             }
         });
 
+        // Second pipeline: fetch memory usage per key
+        try {
+            $size_results = $this->pipeline(function ($pipe) use ($keys): void {
+                foreach ($keys as $key) {
+                    $pipe->executeRaw(['MEMORY', 'USAGE', $key]);
+                }
+            });
+        } catch (\Throwable $e) {
+            // MEMORY may be disabled on managed services
+            $size_results = array_fill(0, count($keys), 0);
+        }
+
         $data = [];
 
         foreach ($keys as $i => $key) {
-            $result = $results[$i] ?? null;
+            $result = $eval_results[$i] ?? null;
 
-            if (!is_array($result) || count($result) < 3) {
+            if (!is_array($result) || count($result) < 2) {
                 continue;
             }
+
+            $count = isset($result[2]) && is_numeric($result[2]) ? (int) $result[2] : null;
+            $size = $size_results[$i] ?? 0;
+            $size = is_int($size) ? $size : 0;
 
             $data[$key] = [
                 'ttl'   => $result[0],
                 'type'  => $result[1],
-                'size'  => $result[2] ?? 0,
-                'count' => isset($result[3]) && is_numeric($result[3]) ? (int) $result[3] : null,
+                'size'  => $size,
+                'count' => $count,
             ];
         }
 

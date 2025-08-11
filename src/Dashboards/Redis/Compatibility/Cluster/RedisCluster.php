@@ -220,15 +220,34 @@ class RedisCluster extends \RedisCluster implements RedisCompatibilityInterface 
 
         $data = [];
 
+        // Evaluate script per key (returns ttl, type, count)
+        $eval_results = [];
         foreach ($keys as $key) {
-            $results = $this->evalsha($script_sha, [$key], 1);
+            $eval_results[] = $this->evalsha($script_sha, [$key], 1);
+        }
 
-            if (is_array($results) && count($results) >= 3) {
+        // Fetch memory usage per key
+        $sizes = [];
+        foreach ($keys as $key) {
+            try {
+                $size = $this->rawcommand($key, 'MEMORY', 'USAGE', $key);
+                $sizes[] = is_int($size) ? $size : 0;
+            } catch (\Throwable $e) {
+                $sizes[] = 0;
+            }
+        }
+
+        foreach ($keys as $i => $key) {
+            $result = $eval_results[$i] ?? null;
+            $size = $sizes[$i] ?? 0;
+
+            if (is_array($result) && count($result) >= 2) {
+                $count = isset($result[2]) && is_numeric($result[2]) ? (int) $result[2] : null;
                 $data[$key] = [
-                    'ttl'   => $results[0],
-                    'type'  => $results[1],
-                    'size'  => $results[2] ?? 0,
-                    'count' => isset($results[3]) && is_numeric($results[3]) ? (int) $results[3] : null,
+                    'ttl'   => $result[0],
+                    'type'  => $result[1],
+                    'size'  => $size,
+                    'count' => $count,
                 ];
             }
         }

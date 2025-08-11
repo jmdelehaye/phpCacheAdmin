@@ -157,28 +157,45 @@ class Redis extends \Redis implements RedisCompatibilityInterface {
             return [];
         }
 
+        // First pipeline: run Lua script to get ttl, type, and count (no memory usage inside Lua)
         $pipe = $this->pipeline();
 
         foreach ($keys as $key) {
             $pipe->evalsha($script_sha, [$key], 1);
         }
 
-        $results = $pipe->exec();
+        $eval_results = $pipe->exec();
+
+        // Second pipeline: fetch memory usage for each key
+        $pipe = $this->pipeline();
+        foreach ($keys as $key) {
+            $pipe->rawcommand('MEMORY', 'USAGE', $key);
+        }
+        try {
+            $size_results = $pipe->exec();
+        } catch (\Throwable $e) {
+            // MEMORY may be disabled on managed services. Fallback to zeros.
+            $size_results = array_fill(0, count($keys), 0);
+        }
 
         $data = [];
 
         foreach ($keys as $i => $key) {
-            $result = $results[$i] ?? null;
+            $result = $eval_results[$i] ?? null;
 
-            if (!is_array($result) || count($result) < 3) {
+            if (!is_array($result) || count($result) < 2) {
                 continue;
             }
+
+            $count = isset($result[2]) && is_numeric($result[2]) ? (int) $result[2] : null;
+            $size = $size_results[$i] ?? 0;
+            $size = is_int($size) ? $size : 0;
 
             $data[$key] = [
                 'ttl'   => $result[0],
                 'type'  => $result[1],
-                'size'  => $result[2] ?? 0,
-                'count' => isset($result[3]) && is_numeric($result[3]) ? (int) $result[3] : null,
+                'size'  => $size,
+                'count' => $count,
             ];
         }
 
