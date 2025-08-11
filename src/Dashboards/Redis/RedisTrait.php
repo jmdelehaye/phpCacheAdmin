@@ -40,26 +40,37 @@ trait RedisTrait {
                 'total_commands_processed',
             ]);
 
+            $serverInfo = (array) ($info['server'] ?? []);
+            $memoryInfo = (array) ($info['memory'] ?? []);
+            $statsInfo = (array) ($info['stats'] ?? []);
+            $clientsInfo = (array) ($info['clients'] ?? []);
+            $clusterInfo = (array) ($info['cluster'] ?? []);
+            $replicationInfo = (array) ($info['replication'] ?? []);
+
             $count_of_all_keys = 0;
 
             if (!$this->is_cluster && isset($info['keyspace'])) {
-                foreach ($info['keyspace'] as $entries) {
+                foreach ((array) $info['keyspace'] as $entries) {
                     if (!is_array($entries)) {
                         $entries = [$entries];
                     }
 
                     foreach ($entries as $entry) {
+                        if (!is_string($entry) || $entry === '') {
+                            continue;
+                        }
                         [$keysPart] = explode(',', $entry);
-                        [, $keyCount] = explode('=', $keysPart);
-                        $count_of_all_keys += (int) $keyCount;
+                        $pair = explode('=', $keysPart);
+                        $keyCount = isset($pair[1]) ? (int) $pair[1] : 0;
+                        $count_of_all_keys += $keyCount;
                     }
                 }
             } else {
                 $count_of_all_keys = $this->redis->databaseSize();
             }
 
-            $used_memory = (int) $info['memory']['used_memory'];
-            $max_memory = (int) $info['memory']['maxmemory'];
+            $used_memory = (int) ($memoryInfo['used_memory'] ?? 0);
+            $max_memory = (int) ($memoryInfo['maxmemory'] ?? 0);
 
             if ($max_memory > 0) { // 0 = unlimited
                 $memory_usage = round(($used_memory / $max_memory) * 100, 2);
@@ -68,16 +79,17 @@ trait RedisTrait {
                 $used_memory_formatted = ['Used', Format::bytes($used_memory)];
             }
 
-            $hits = (int) $info['stats']['keyspace_hits'];
-            $misses = (int) $info['stats']['keyspace_misses'];
+            $hits = (int) ($statsInfo['keyspace_hits'] ?? 0);
+            $misses = (int) ($statsInfo['keyspace_misses'] ?? 0);
             $total = $hits + $misses;
             $hit_rate = $total !== 0 ? round(($hits / $total) * 100, 2) : 0;
 
-            $redis_mode = isset($info['server']['redis_mode']) ? ', '.$info['server']['redis_mode'].' mode' : '';
-            $maxclients = isset($info['clients']['maxclients']) ? ' / '.Format::number((int) $info['clients']['maxclients']) : '';
+            $redis_version = (string) ($serverInfo['redis_version'] ?? ($serverInfo['valkey_version'] ?? ''));
+            $redis_mode = isset($serverInfo['redis_mode']) ? ', '.$serverInfo['redis_mode'].' mode' : '';
+            $maxclients = isset($clientsInfo['maxclients']) ? ' / '.Format::number((int) $clientsInfo['maxclients']) : '';
 
             if (!$this->is_cluster) {
-                $role = ['Role', $info['replication']['role'].', connected slaves '.$info['replication']['connected_slaves']];
+                $role = ['Role', ($replicationInfo['role'] ?? 'unknown').', connected slaves '.(int) ($replicationInfo['connected_slaves'] ?? 0)];
             }
 
             $panels = [
@@ -85,9 +97,9 @@ trait RedisTrait {
                     'title'    => $title ?? null,
                     'moreinfo' => true,
                     'data'     => [
-                        'Version' => $info['server']['redis_version'].$redis_mode,
-                        'Cluster' => $info['cluster']['cluster_enabled'] ? 'Enabled' : 'Disabled',
-                        'Uptime'  => Format::seconds((int) $info['server']['uptime_in_seconds']),
+                        'Version' => $redis_version.$redis_mode,
+                        'Cluster' => ((int) ($clusterInfo['cluster_enabled'] ?? 0)) === 1 ? 'Enabled' : 'Disabled',
+                        'Uptime'  => Format::seconds((int) ($serverInfo['uptime_in_seconds'] ?? 0)),
                         $role ?? null,
                         'Keys'    => Format::number($count_of_all_keys).($this->is_cluster ? '' : ' (all databases)'),
                         ['Hits / Misses', Format::number($hits).' / '.Format::number($misses).' ('.$hit_rate.'%)', $hit_rate, 'higher'],
@@ -98,19 +110,19 @@ trait RedisTrait {
                     'data'  => [
                         'Total'               => $max_memory > 0 ? Format::bytes($max_memory, 0) : '&infin;',
                         $used_memory_formatted,
-                        'Free'                => $max_memory > 0 ? Format::bytes($max_memory - $used_memory) : '&infin;',
-                        'Peak memory usage'   => Format::bytes((int) $info['memory']['used_memory_peak']),
-                        'Fragmentation ratio' => $info['memory']['mem_fragmentation_ratio'],
+                        'Free'                => $max_memory > 0 ? Format::bytes(max(0, $max_memory - $used_memory)) : '&infin;',
+                        'Peak memory usage'   => Format::bytes((int) ($memoryInfo['used_memory_peak'] ?? 0)),
+                        'Fragmentation ratio' => (string) ($memoryInfo['mem_fragmentation_ratio'] ?? 'N/A'),
                     ],
                 ],
                 [
                     'title' => 'Stats',
                     'data'  => [
-                        'Connected clients'            => Format::number((int) $info['clients']['connected_clients']).$maxclients,
-                        'Blocked clients'              => Format::number((int) $info['clients']['blocked_clients']),
-                        'Total connections received'   => Format::number((int) $info['stats']['total_connections_received']),
-                        'Total commands processed'     => Format::number((int) $info['stats']['total_commands_processed']),
-                        'Instantaneous ops per second' => Format::number((int) $info['stats']['instantaneous_ops_per_sec']),
+                        'Connected clients'            => Format::number((int) ($clientsInfo['connected_clients'] ?? 0)).$maxclients,
+                        'Blocked clients'              => Format::number((int) ($clientsInfo['blocked_clients'] ?? 0)),
+                        'Total connections received'   => Format::number((int) ($statsInfo['total_connections_received'] ?? 0)),
+                        'Total commands processed'     => Format::number((int) ($statsInfo['total_commands_processed'] ?? 0)),
+                        'Instantaneous ops per second' => Format::number((int) ($statsInfo['instantaneous_ops_per_sec'] ?? 0)),
                     ],
                 ],
             ];

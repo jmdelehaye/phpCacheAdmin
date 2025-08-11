@@ -73,14 +73,18 @@ class Predis extends Client implements RedisCompatibilityInterface {
 
         $options = ['Server', 'Clients', 'Memory', 'Persistence', 'Stats', 'Replication', 'CPU', 'Cluster', 'Keyspace'];
 
-        foreach ($options as $option_name) {
-            $data = $this->info()[$option_name];
+        $all_info = $this->info();
 
-            if ($option_name === 'Keyspace') {
+        foreach ($options as $option_name) {
+            $data = $all_info[$option_name] ?? [];
+
+            if ($option_name === 'Keyspace' && is_array($data) && $data !== []) {
                 foreach ($data as $db => $keys_data) {
                     $keys = [];
-                    foreach ($keys_data as $key_name => $key_value) {
-                        $keys[] = $key_name.'='.$key_value;
+                    if (is_array($keys_data)) {
+                        foreach ($keys_data as $key_name => $key_value) {
+                            $keys[] = $key_name.'='.$key_value;
+                        }
                     }
 
                     $data[$db] = implode(',', $keys);
